@@ -1,6 +1,7 @@
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
+import { connectDB, getDB } from "./src/config/db.js";
 
 dotenv.config();
 
@@ -20,12 +21,18 @@ app.get("/", (req, res) => {
 });
 
 app.get("/api/health", (req, res) => {
-  res.send({ status: "ok", server: "pixelmart-server" });
+  res.send({
+    status: "ok",
+    server: "pixelmart-server",
+    db: getDB() ? "connected" : "not connected",
+  });
 });
 
 app.use((req, res) => {
   res.status(404).send({ message: "Route not found" });
 });
+
+connectDB().catch((error) => console.error("MongoDB connection failed:", error.message));
 
 app.listen(port, () => {
   console.log(`PixelMart server is running on port ${port}`);
