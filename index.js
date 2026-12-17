@@ -5,6 +5,7 @@ import { connectDB, getDB } from "./src/config/db.js";
 import categoriesRoute from "./src/routes/categories.js";
 import productsRoute from "./src/routes/products.js";
 import creatorsRoute from "./src/routes/creators.js";
+import meRoute from "./src/routes/me.js";
 
 
 dotenv.config();
@@ -35,6 +36,8 @@ app.get("/api/health", (req, res) => {
 app.use("/api/categories", categoriesRoute);
 app.use("/api/products", productsRoute);
 app.use("/api/creators", creatorsRoute);
+app.use("/api/me", meRoute);
+
 
 app.use((req, res) => {
   res.status(404).send({ message: "Route not found" });
