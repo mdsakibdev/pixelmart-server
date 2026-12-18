@@ -5,7 +5,16 @@ import { getDB } from "../config/db.js";
 import { verifyToken, verifyBuyer } from "../middleware/auth.js";
 
 const router = Router();
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+
+// Created lazily inside each request: ES module imports run before
+// dotenv loads in index.js, so the key is not ready at import time.
+let stripeClient;
+function getStripe() {
+  if (!stripeClient) {
+    stripeClient = new Stripe(process.env.STRIPE_SECRET_KEY);
+  }
+  return stripeClient;
+}
 const CLIENT_URL = process.env.CLIENT_URL || "http://localhost:3000";
 
 // POST /api/payments/checkout — start a Stripe payment.
@@ -83,9 +92,9 @@ router.post("/checkout", verifyToken, verifyBuyer, async (req, res) => {
     const inserted = await getDB().collection("orders").insertOne(order);
     const orderId = inserted.insertedId.toString();
 
-    const session = await stripe.checkout.sessions.create({
+    const session = await getStripe().checkout.sessions.create({
       mode: "payment",
-      payment_method_types: ["card"],
+      allowed_payment_method_types: ["card"],
       customer_email: req.user.email,
       line_items: products.map((product) => ({
         quantity: 1,
@@ -128,7 +137,7 @@ router.post("/verify", verifyToken, async (req, res) => {
       return res.status(400).send({ message: "Session id is required" });
     }
 
-    const session = await stripe.checkout.sessions.retrieve(sessionId);
+    const session = await getStripe().checkout.sessions.retrieve(sessionId);
     const orderId = session.metadata?.orderId;
     if (!orderId || session.metadata?.buyerId !== req.user.id) {
       return res.status(403).send({ message: "This payment is not yours" });
