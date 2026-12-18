@@ -329,4 +329,196 @@ router.delete("/products/:id", async (req, res) => {
   }
 });
 
+
+// --- Step 9: sales, earnings, seller profile ---
+
+// GET /api/seller/sales
+// Every paid sale of this seller's products, newest first.
+// Orders hold items as an array, so $unwind makes one row per
+// item and we keep only this seller's items. Buyer email is
+// shown to the seller for support; fileKey is never included.
+router.get("/sales", async (req, res) => {
+  try {
+    const sales = await getDB()
+      .collection("orders")
+      .aggregate([
+        { $match: { status: "paid" } },
+        { $unwind: "$items" },
+        { $match: { "items.sellerId": req.user.id } },
+        { $sort: { createdAt: -1 } },
+        {
+          $project: {
+            _id: 0,
+            orderId: { $toString: "$_id" },
+            productId: "$items.productId",
+            productName: "$items.name",
+            thumbnail: "$items.thumbnail",
+            price: "$items.price",
+            buyerName: 1,
+            buyerEmail: 1,
+            createdAt: 1,
+          },
+        },
+      ])
+      .toArray();
+    res.send(sales);
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to load sales" });
+  }
+});
+
+// GET /api/seller/earnings
+// Money summary from paid orders only. Platform commission is
+// 10%, seller net is 90%. Monthly rows come from a $group by
+// year-month so the chart shows real data, never estimates.
+router.get("/earnings", async (req, res) => {
+  try {
+    const db = getDB();
+    const base = [
+      { $match: { status: "paid" } },
+      { $unwind: "$items" },
+      { $match: { "items.sellerId": req.user.id } },
+    ];
+
+    const [totals] = await db
+      .collection("orders")
+      .aggregate([
+        ...base,
+        {
+          $group: {
+            _id: null,
+            totalSales: { $sum: 1 },
+            gross: { $sum: "$items.price" },
+          },
+        },
+      ])
+      .toArray();
+
+    const monthly = await db
+      .collection("orders")
+      .aggregate([
+        ...base,
+        {
+          $group: {
+            _id: {
+              year: { $year: "$createdAt" },
+              month: { $month: "$createdAt" },
+            },
+            sales: { $sum: 1 },
+            gross: { $sum: "$items.price" },
+          },
+        },
+        { $sort: { "_id.year": 1, "_id.month": 1 } },
+      ])
+      .toArray();
+
+    const bestSellers = await db
+      .collection("orders")
+      .aggregate([
+        ...base,
+        {
+          $group: {
+            _id: "$items.productId",
+            productName: { $first: "$items.name" },
+            sales: { $sum: 1 },
+            gross: { $sum: "$items.price" },
+          },
+        },
+        { $sort: { sales: -1, gross: -1 } },
+        { $limit: 5 },
+      ])
+      .toArray();
+
+    const round2 = (value) => Math.round(value * 100) / 100;
+    const gross = totals?.gross || 0;
+
+    res.send({
+      totalSales: totals?.totalSales || 0,
+      grossEarnings: round2(gross),
+      commission: round2(gross * 0.1),
+      netEarnings: round2(gross * 0.9),
+      monthly: monthly.map((row) => ({
+        year: row._id.year,
+        month: row._id.month,
+        sales: row.sales,
+        gross: round2(row.gross),
+        net: round2(row.gross * 0.9),
+      })),
+      bestSellers: bestSellers.map((row) => ({
+        productId: row._id,
+        productName: row.productName,
+        sales: row.sales,
+        gross: round2(row.gross),
+        net: round2(row.gross * 0.9),
+      })),
+    });
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to load earnings" });
+  }
+});
+
+// GET /api/seller/profile — store info for the profile page.
+router.get("/profile", async (req, res) => {
+  try {
+    const me = await getDB()
+      .collection("user")
+      .findOne(
+        { _id: new ObjectId(req.user.id) },
+        {
+          projection: {
+            name: 1, email: 1, image: 1, role: 1,
+            storeName: 1, storeDescription: 1, createdAt: 1,
+          },
+        },
+      );
+    res.send(me);
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to load seller profile" });
+  }
+});
+
+// PUT /api/seller/profile — edit store name/description.
+// Store name must stay unique. Role/email never change here.
+router.put("/profile", async (req, res) => {
+  try {
+    const { storeName, storeDescription } = req.body;
+    if (!storeName?.trim() || !storeDescription?.trim()) {
+      return res
+        .status(400)
+        .send({ message: "Store name and description are required" });
+    }
+    if (storeDescription.trim().length < 30) {
+      return res
+        .status(400)
+        .send({ message: "Store description must be at least 30 characters" });
+    }
+
+    const db = getDB();
+    const taken = await db.collection("user").findOne({
+      _id: { $ne: new ObjectId(req.user.id) },
+      storeName: storeName.trim(),
+    });
+    if (taken) {
+      return res.status(400).send({ message: "This store name is already taken" });
+    }
+
+    await db.collection("user").updateOne(
+      { _id: new ObjectId(req.user.id) },
+      {
+        $set: {
+          storeName: storeName.trim(),
+          storeDescription: storeDescription.trim(),
+        },
+      },
+    );
+    res.send({ message: "Store profile updated" });
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to update store profile" });
+  }
+});
+
 export default router;

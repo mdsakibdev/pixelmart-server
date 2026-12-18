@@ -199,4 +199,285 @@ router.post("/products/:id/reject", async (req, res) => {
   }
 });
 
+
+// --- Step 9: admin overview, users, orders, payments ---
+
+const round2 = (value) => Math.round(value * 100) / 100;
+
+// GET /api/admin/overview
+// Marketplace totals from real data with aggregation: users by
+// role, products by status, paid revenue, monthly revenue for
+// the chart, and pending work counts for the admin.
+router.get("/overview", async (req, res) => {
+  try {
+    const db = getDB();
+
+    const userStats = await db
+      .collection("user")
+      .aggregate([{ $group: { _id: "$role", count: { $sum: 1 } } }])
+      .toArray();
+    const users = { total: 0, buyer: 0, seller: 0, admin: 0 };
+    userStats.forEach((row) => {
+      users.total += row.count;
+      if (row._id in users) users[row._id] = row.count;
+    });
+
+    const productStats = await db
+      .collection("products")
+      .aggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }])
+      .toArray();
+    const products = { total: 0, approved: 0, pending: 0, rejected: 0, archived: 0 };
+    productStats.forEach((row) => {
+      products.total += row.count;
+      if (row._id in products) products[row._id] = row.count;
+    });
+
+    const [orderStats] = await db
+      .collection("orders")
+      .aggregate([
+        {
+          $group: {
+            _id: null,
+            totalOrders: { $sum: 1 },
+            paidOrders: {
+              $sum: { $cond: [{ $eq: ["$status", "paid"] }, 1, 0] },
+            },
+            revenue: {
+              $sum: {
+                $cond: [{ $eq: ["$status", "paid"] }, "$total", 0],
+              },
+            },
+          },
+        },
+      ])
+      .toArray();
+
+    const monthlyRevenue = await db
+      .collection("orders")
+      .aggregate([
+        { $match: { status: "paid" } },
+        {
+          $group: {
+            _id: {
+              year: { $year: "$createdAt" },
+              month: { $month: "$createdAt" },
+            },
+            orders: { $sum: 1 },
+            revenue: { $sum: "$total" },
+          },
+        },
+        { $sort: { "_id.year": 1, "_id.month": 1 } },
+      ])
+      .toArray();
+
+    const pendingApplications = await db
+      .collection("user")
+      .countDocuments({ "sellerApplication.status": "pending" });
+
+    const revenue = orderStats?.revenue || 0;
+    res.send({
+      users,
+      products,
+      orders: {
+        total: orderStats?.totalOrders || 0,
+        paid: orderStats?.paidOrders || 0,
+      },
+      revenue: round2(revenue),
+      platformCommission: round2(revenue * 0.1),
+      pendingApplications,
+      monthlyRevenue: monthlyRevenue.map((row) => ({
+        year: row._id.year,
+        month: row._id.month,
+        orders: row.orders,
+        revenue: round2(row.revenue),
+      })),
+    });
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to load admin overview" });
+  }
+});
+
+// GET /api/admin/users?search=&role=
+// User list with search and role filter. Only safe fields are
+// sent — never password or session data.
+router.get("/users", async (req, res) => {
+  try {
+    const { search = "", role = "" } = req.query;
+    const query = {};
+    if (["buyer", "seller", "admin"].includes(role)) query.role = role;
+    if (search.trim()) {
+      const pattern = { $regex: search.trim(), $options: "i" };
+      query.$or = [{ name: pattern }, { email: pattern }, { storeName: pattern }];
+    }
+    const users = await getDB()
+      .collection("user")
+      .find(query, {
+        projection: {
+          name: 1, email: 1, image: 1, role: 1,
+          isBlocked: 1, storeName: 1, createdAt: 1,
+        },
+      })
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .toArray();
+    res.send(users);
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to load users" });
+  }
+});
+
+// Counts admins who can still sign in and manage the site.
+// The last active admin must never be demoted or blocked,
+// otherwise nobody could manage the marketplace.
+async function activeAdminCount(db) {
+  return db
+    .collection("user")
+    .countDocuments({ role: "admin", isBlocked: { $ne: true } });
+}
+
+// POST /api/admin/users/:id/role  { role }
+// Change a user's role among the three allowed roles only.
+router.post("/users/:id/role", async (req, res) => {
+  try {
+    const { role } = req.body;
+    if (!ObjectId.isValid(req.params.id)) {
+      return res.status(400).send({ message: "Invalid user id" });
+    }
+    if (!["buyer", "seller", "admin"].includes(role)) {
+      return res.status(400).send({ message: "Role must be buyer, seller or admin" });
+    }
+
+    const db = getDB();
+    const target = await db
+      .collection("user")
+      .findOne({ _id: new ObjectId(req.params.id) });
+    if (!target) {
+      return res.status(404).send({ message: "User not found" });
+    }
+
+    const demotingAdmin =
+      target.role === "admin" && role !== "admin" && target.isBlocked !== true;
+    if (demotingAdmin && (await activeAdminCount(db)) <= 1) {
+      return res
+        .status(400)
+        .send({ message: "Cannot demote the only active admin" });
+    }
+
+    await db
+      .collection("user")
+      .updateOne({ _id: new ObjectId(req.params.id) }, { $set: { role } });
+    res.send({ message: `Role updated to ${role}` });
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to update role" });
+  }
+});
+
+// POST /api/admin/users/:id/block  { blocked: true/false }
+// Blocked users are rejected by verifyToken on every protected
+// route, so they lose buying, selling and dashboard access.
+router.post("/users/:id/block", async (req, res) => {
+  try {
+    const blocked = req.body.blocked === true;
+    if (!ObjectId.isValid(req.params.id)) {
+      return res.status(400).send({ message: "Invalid user id" });
+    }
+
+    const db = getDB();
+    const target = await db
+      .collection("user")
+      .findOne({ _id: new ObjectId(req.params.id) });
+    if (!target) {
+      return res.status(404).send({ message: "User not found" });
+    }
+    if (blocked && req.params.id === req.user.id) {
+      return res.status(400).send({ message: "You cannot block yourself" });
+    }
+    if (
+      blocked &&
+      target.role === "admin" &&
+      target.isBlocked !== true &&
+      (await activeAdminCount(db)) <= 1
+    ) {
+      return res
+        .status(400)
+        .send({ message: "Cannot block the only active admin" });
+    }
+
+    await db
+      .collection("user")
+      .updateOne(
+        { _id: new ObjectId(req.params.id) },
+        { $set: { isBlocked: blocked } },
+      );
+    res.send({ message: blocked ? "User blocked" : "User unblocked" });
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to update user" });
+  }
+});
+
+// GET /api/admin/orders?search=&status=
+// Order list with search (buyer name/email, order id) and
+// status filter. Admins can VIEW orders only — an order becomes
+// paid solely through verified Stripe payment, never by hand.
+router.get("/orders", async (req, res) => {
+  try {
+    const { search = "", status = "" } = req.query;
+    const query = {};
+    if (["pending", "paid", "failed", "cancelled"].includes(status)) {
+      query.status = status;
+    }
+    if (search.trim()) {
+      const pattern = { $regex: search.trim(), $options: "i" };
+      query.$or = [{ buyerName: pattern }, { buyerEmail: pattern }];
+      if (ObjectId.isValid(search.trim())) {
+        query.$or.push({ _id: new ObjectId(search.trim()) });
+      }
+    }
+    const orders = await getDB()
+      .collection("orders")
+      .find(query, { projection: { "items.fileKey": 0 } })
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .toArray();
+    res.send(orders);
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to load orders" });
+  }
+});
+
+// GET /api/admin/payments?search=&status=
+// Payment transactions with search (buyer email, transaction
+// id) and status filter. Only gateway-safe fields are stored
+// and sent — no card data ever touches our database.
+router.get("/payments", async (req, res) => {
+  try {
+    const { search = "", status = "" } = req.query;
+    const query = {};
+    if (["paid", "failed", "refunded"].includes(status)) query.status = status;
+    if (search.trim()) {
+      const pattern = { $regex: search.trim(), $options: "i" };
+      query.$or = [
+        { buyerEmail: pattern },
+        { transactionId: pattern },
+        { orderId: pattern },
+      ];
+    }
+    const payments = await getDB()
+      .collection("payments")
+      .find(query)
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .toArray();
+    res.send(payments);
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to load payments" });
+  }
+});
+
 export default router;
