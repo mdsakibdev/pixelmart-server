@@ -7,6 +7,7 @@ import productsRoute from "./src/routes/products.js";
 import creatorsRoute from "./src/routes/creators.js";
 import meRoute from "./src/routes/me.js";
 import paymentsRoute from "./src/routes/payments.js";
+import buyerRoute from "./src/routes/buyer.js";
 
 
 dotenv.config();
@@ -39,6 +40,7 @@ app.use("/api/products", productsRoute);
 app.use("/api/creators", creatorsRoute);
 app.use("/api/me", meRoute);
 app.use("/api/payments", paymentsRoute);
+app.use("/api/buyer", buyerRoute);
 
 app.use((req, res) => {
   res.status(404).send({ message: "Route not found" });
