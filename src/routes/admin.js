@@ -131,4 +131,72 @@ router.post("/seller-applications/:userId/reject", async (req, res) => {
   }
 });
 
+// --- Step 8C: product management ---
+
+// GET /api/admin/products?status=pending
+// All products for review. fileKey is never sent to the browser.
+router.get("/products", async (req, res) => {
+  try {
+    const { status = "" } = req.query;
+    const query = ["pending", "approved", "rejected", "archived"].includes(status)
+      ? { status }
+      : {};
+    const products = await getDB()
+      .collection("products")
+      .find(query, { projection: { fileKey: 0 } })
+      .sort({ createdAt: -1 })
+      .toArray();
+    res.send(products);
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to load products" });
+  }
+});
+
+// POST /api/admin/products/:id/approve
+// Approval is what makes a pending product visible in Explore.
+router.post("/products/:id/approve", async (req, res) => {
+  try {
+    if (!ObjectId.isValid(req.params.id)) {
+      return res.status(400).send({ message: "Invalid product id" });
+    }
+    const result = await getDB().collection("products").updateOne(
+      { _id: new ObjectId(req.params.id) },
+      { $set: { status: "approved", rejectionReason: "", updatedAt: new Date() } },
+    );
+    if (result.matchedCount === 0) {
+      return res.status(404).send({ message: "Product not found" });
+    }
+    res.send({ message: "Product approved" });
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to approve product" });
+  }
+});
+
+// POST /api/admin/products/:id/reject
+// A reason is required — the seller sees it in My Products.
+router.post("/products/:id/reject", async (req, res) => {
+  try {
+    const { reason } = req.body;
+    if (!ObjectId.isValid(req.params.id)) {
+      return res.status(400).send({ message: "Invalid product id" });
+    }
+    if (!reason?.trim()) {
+      return res.status(400).send({ message: "A rejection reason is required" });
+    }
+    const result = await getDB().collection("products").updateOne(
+      { _id: new ObjectId(req.params.id) },
+      { $set: { status: "rejected", rejectionReason: reason.trim(), updatedAt: new Date() } },
+    );
+    if (result.matchedCount === 0) {
+      return res.status(404).send({ message: "Product not found" });
+    }
+    res.send({ message: "Product rejected" });
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to reject product" });
+  }
+});
+
 export default router;

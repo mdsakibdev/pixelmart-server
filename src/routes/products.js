@@ -4,12 +4,16 @@ import { getDB } from "../config/db.js";
 
 const router = Router();
 
+// Public product routes. fileKey (the private download file)
+// is excluded from every response here — only a buyer who paid
+// can reach it, through the protected download route.
+
 // GET /api/products/featured — 6 approved products (MongoDB limit)
 router.get("/featured", async (req, res) => {
   try {
     const products = await getDB()
       .collection("products")
-      .find({ status: "approved" })
+      .find({ status: "approved" }, { projection: { fileKey: 0 } })
       .sort({ rating: -1, totalSales: -1 })
       .limit(6)
       .toArray();
@@ -24,7 +28,7 @@ router.get("/trending", async (req, res) => {
   try {
     const products = await getDB()
       .collection("products")
-      .find({ status: "approved" })
+      .find({ status: "approved" }, { projection: { fileKey: 0 } })
       .sort({ totalSales: -1 })
       .limit(8)
       .toArray();
@@ -84,7 +88,7 @@ router.get("/", async (req, res) => {
 
     const total = await collection.countDocuments(query);
     const products = await collection
-      .find(query)
+      .find(query, { projection: { fileKey: 0 } })
       .sort(sortOptions[sort] || sortOptions.newest)
       .skip((pageNumber - 1) * pageSize)
       .limit(pageSize)
@@ -110,7 +114,10 @@ router.get("/:id", async (req, res) => {
     }
     const product = await getDB()
       .collection("products")
-      .findOne({ _id: new ObjectId(req.params.id), status: "approved" });
+      .findOne(
+        { _id: new ObjectId(req.params.id), status: "approved" },
+        { projection: { fileKey: 0 } },
+      );
     if (!product) {
       return res.status(404).send({ message: "Product not found" });
     }

@@ -94,4 +94,132 @@ router.get("/overview", async (req, res) => {
   }
 });
 
+// --- Step 8C: seller products ---
+
+const ALLOWED_FILE_TYPES = [
+  "ZIP", "PDF", "FIG", "SKETCH", "XD", "AI", "PSD", "MP4", "DOCX", "PPTX",
+];
+
+// POST /api/seller/products
+// A seller submits a product; it is ALWAYS saved as "pending".
+// The client cannot choose status, rating, sales or seller id —
+// those are set here from the verified token and the database,
+// so nobody can approve their own product or fake its numbers.
+// fileKey is the private download file identifier/link. It is
+// stored in MongoDB but excluded from every list/public response.
+router.post("/products", async (req, res) => {
+  try {
+    const {
+      name, category, shortDescription, description, thumbnail,
+      previewImages, fileKey, regularPrice, discountPrice,
+      tags, fileType, fileSize, software,
+    } = req.body;
+
+    if (!name?.trim() || !category?.trim() || !thumbnail?.trim() || !fileKey?.trim()) {
+      return res.status(400).send({ message: "Name, category, thumbnail and product file are required" });
+    }
+    if (!shortDescription?.trim() || shortDescription.trim().length < 20) {
+      return res.status(400).send({ message: "Short description must be at least 20 characters" });
+    }
+    if (!description?.trim() || description.trim().length < 50) {
+      return res.status(400).send({ message: "Full description must be at least 50 characters" });
+    }
+    const price = Number(discountPrice) > 0 ? Number(discountPrice) : Number(regularPrice);
+    const oldPrice = Number(discountPrice) > 0 ? Number(regularPrice) : undefined;
+    if (!Number(regularPrice) || Number(regularPrice) <= 0) {
+      return res.status(400).send({ message: "Regular price must be more than 0" });
+    }
+    if (Number(discountPrice) > 0 && Number(discountPrice) >= Number(regularPrice)) {
+      return res.status(400).send({ message: "Discount price must be lower than regular price" });
+    }
+    if (!ALLOWED_FILE_TYPES.includes(String(fileType || "").toUpperCase())) {
+      return res.status(400).send({ message: "Please choose a permitted file type" });
+    }
+    const sizeMb = Number(fileSize);
+    if (!sizeMb || sizeMb <= 0 || sizeMb > 500) {
+      return res.status(400).send({ message: "File size must be between 1 and 500 MB" });
+    }
+
+    const db = getDB();
+    const categoryExists = await db.collection("categories").findOne({ name: category.trim() });
+    if (!categoryExists) {
+      return res.status(400).send({ message: "Please choose a valid category" });
+    }
+    const me = await db.collection("user").findOne({ _id: new ObjectId(req.user.id) });
+
+    const product = {
+      name: name.trim(),
+      category: category.trim(),
+      shortDescription: shortDescription.trim(),
+      description: description.trim(),
+      thumbnail: thumbnail.trim(),
+      previewImages: Array.isArray(previewImages)
+        ? previewImages.map((url) => String(url).trim()).filter(Boolean).slice(0, 6)
+        : [],
+      fileKey: fileKey.trim(),
+      price,
+      ...(oldPrice ? { oldPrice } : {}),
+      tags: Array.isArray(tags)
+        ? tags.map((tag) => String(tag).trim().toLowerCase()).filter(Boolean).slice(0, 10)
+        : [],
+      fileType: String(fileType).toUpperCase(),
+      fileSize: `${sizeMb} MB`,
+      software: software?.trim() || "",
+      rating: 0,
+      reviewCount: 0,
+      totalSales: 0,
+      status: "pending",
+      sellerId: req.user.id,
+      sellerName: me?.storeName || me?.name || "PixelMart Seller",
+      sellerImage: me?.image || "",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    const result = await db.collection("products").insertOne(product);
+    res.status(201).send({ message: "Product submitted for admin approval", productId: result.insertedId });
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to submit product" });
+  }
+});
+
+// GET /api/seller/products — only this seller's products.
+// fileKey stays hidden even from list responses.
+router.get("/products", async (req, res) => {
+  try {
+    const products = await getDB()
+      .collection("products")
+      .find({ sellerId: req.user.id }, { projection: { fileKey: 0 } })
+      .sort({ createdAt: -1 })
+      .toArray();
+    res.send(products);
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to load your products" });
+  }
+});
+
+// DELETE /api/seller/products/:id — own products only.
+// The sellerId in the query is the guard: another seller's id
+// simply matches nothing.
+router.delete("/products/:id", async (req, res) => {
+  try {
+    if (!ObjectId.isValid(req.params.id)) {
+      return res.status(400).send({ message: "Invalid product id" });
+    }
+    const result = await getDB().collection("products").deleteOne({
+      _id: new ObjectId(req.params.id),
+      sellerId: req.user.id,
+    });
+    if (result.deletedCount === 0) {
+      return res.status(404).send({ message: "Product not found" });
+    }
+    res.send({ message: "Product deleted" });
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to delete product" });
+  }
+});
+
 export default router;
