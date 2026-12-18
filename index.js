@@ -12,6 +12,7 @@ import sellersRoute from "./src/routes/sellers.js";
 import adminRoute from "./src/routes/admin.js";
 import sellerRoute from "./src/routes/seller.js";
 import reviewsRoute from "./src/routes/reviews.js";
+import aiRoute from "./src/routes/ai.js";
 
 
 dotenv.config();
@@ -49,6 +50,7 @@ app.use("/api/sellers", sellersRoute);
 app.use("/api/admin", adminRoute);
 app.use("/api/seller", sellerRoute);
 app.use("/api/reviews", reviewsRoute);
+app.use("/api/ai", aiRoute);
 
 app.use((req, res) => {
   res.status(404).send({ message: "Route not found" });
