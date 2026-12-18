@@ -200,6 +200,113 @@ router.get("/products", async (req, res) => {
   }
 });
 
+
+// GET /api/seller/products/:id — own product for the edit form.
+// The owner may see their own fileKey here; nobody else can,
+// because sellerId from the token must match the product.
+router.get("/products/:id", async (req, res) => {
+  try {
+    if (!ObjectId.isValid(req.params.id)) {
+      return res.status(400).send({ message: "Invalid product id" });
+    }
+    const product = await getDB().collection("products").findOne({
+      _id: new ObjectId(req.params.id),
+      sellerId: req.user.id,
+    });
+    if (!product) {
+      return res.status(404).send({ message: "Product not found" });
+    }
+    res.send(product);
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to load product" });
+  }
+});
+
+// PUT /api/seller/products/:id — edit own product.
+// Same validation as creating. Editing sends the product back
+// to "pending" so an admin re-checks the changed content before
+// buyers see it again. Rating, sales and seller never change here.
+router.put("/products/:id", async (req, res) => {
+  try {
+    if (!ObjectId.isValid(req.params.id)) {
+      return res.status(400).send({ message: "Invalid product id" });
+    }
+    const {
+      name, category, shortDescription, description, thumbnail,
+      previewImages, fileKey, regularPrice, discountPrice,
+      tags, fileType, fileSize, software,
+    } = req.body;
+
+    if (!name?.trim() || !category?.trim() || !thumbnail?.trim() || !fileKey?.trim()) {
+      return res.status(400).send({ message: "Name, category, thumbnail and product file are required" });
+    }
+    if (!shortDescription?.trim() || shortDescription.trim().length < 20) {
+      return res.status(400).send({ message: "Short description must be at least 20 characters" });
+    }
+    if (!description?.trim() || description.trim().length < 50) {
+      return res.status(400).send({ message: "Full description must be at least 50 characters" });
+    }
+    const price = Number(discountPrice) > 0 ? Number(discountPrice) : Number(regularPrice);
+    const oldPrice = Number(discountPrice) > 0 ? Number(regularPrice) : null;
+    if (!Number(regularPrice) || Number(regularPrice) <= 0) {
+      return res.status(400).send({ message: "Regular price must be more than 0" });
+    }
+    if (Number(discountPrice) > 0 && Number(discountPrice) >= Number(regularPrice)) {
+      return res.status(400).send({ message: "Discount price must be lower than regular price" });
+    }
+    if (!ALLOWED_FILE_TYPES.includes(String(fileType || "").toUpperCase())) {
+      return res.status(400).send({ message: "Please choose a permitted file type" });
+    }
+    const sizeMb = Number(fileSize);
+    if (!sizeMb || sizeMb <= 0 || sizeMb > 500) {
+      return res.status(400).send({ message: "File size must be between 1 and 500 MB" });
+    }
+
+    const db = getDB();
+    const categoryExists = await db.collection("categories").findOne({ name: category.trim() });
+    if (!categoryExists) {
+      return res.status(400).send({ message: "Please choose a valid category" });
+    }
+
+    const update = {
+      name: name.trim(),
+      category: category.trim(),
+      shortDescription: shortDescription.trim(),
+      description: description.trim(),
+      thumbnail: thumbnail.trim(),
+      previewImages: Array.isArray(previewImages)
+        ? previewImages.map((url) => String(url).trim()).filter(Boolean).slice(0, 6)
+        : [],
+      fileKey: fileKey.trim(),
+      price,
+      tags: Array.isArray(tags)
+        ? tags.map((tag) => String(tag).trim().toLowerCase()).filter(Boolean).slice(0, 10)
+        : [],
+      fileType: String(fileType).toUpperCase(),
+      fileSize: `${sizeMb} MB`,
+      software: software?.trim() || "",
+      status: "pending",
+      updatedAt: new Date(),
+    };
+    if (oldPrice) update.oldPrice = oldPrice;
+
+    const result = await db.collection("products").updateOne(
+      { _id: new ObjectId(req.params.id), sellerId: req.user.id },
+      oldPrice
+        ? { $set: update }
+        : { $set: update, $unset: { oldPrice: "", rejectionReason: "" } },
+    );
+    if (result.matchedCount === 0) {
+      return res.status(404).send({ message: "Product not found" });
+    }
+    res.send({ message: "Product updated and sent for admin review" });
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to update product" });
+  }
+});
+
 // DELETE /api/seller/products/:id — own products only.
 // The sellerId in the query is the guard: another seller's id
 // simply matches nothing.
