@@ -2,6 +2,7 @@ import { Router } from "express";
 import { ObjectId } from "mongodb";
 import { getDB } from "../config/db.js";
 import { verifyToken, verifyAdmin } from "../middleware/auth.js";
+import { recomputeProductRating } from "./reviews.js";
 
 const router = Router();
 
@@ -477,6 +478,79 @@ router.get("/payments", async (req, res) => {
   } catch (error) {
     console.error(error);
     res.status(500).send({ message: "Failed to load payments" });
+  }
+});
+
+
+// --- Step 10: review management ---
+
+// GET /api/admin/reviews — all reviews, search + status filter
+router.get("/reviews", async (req, res) => {
+  try {
+    const { search = "", status = "" } = req.query;
+    const query = {};
+    if (["active", "removed"].includes(status)) query.status = status;
+    if (search.trim()) {
+      const pattern = { $regex: search.trim(), $options: "i" };
+      query.$or = [
+        { productName: pattern },
+        { buyerName: pattern },
+        { comment: pattern },
+      ];
+    }
+    const reviews = await getDB()
+      .collection("reviews")
+      .find(query)
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .toArray();
+    res.send(reviews);
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to load reviews" });
+  }
+});
+
+// POST /api/admin/reviews/:id/remove — moderation needs a reason.
+// The review is marked "removed" (not deleted) so the record of
+// why stays, and the product rating is recomputed without it.
+router.post("/reviews/:id/remove", async (req, res) => {
+  try {
+    if (!ObjectId.isValid(req.params.id)) {
+      return res.status(400).send({ message: "Invalid review id" });
+    }
+    const reason = String(req.body.reason || "").trim();
+    if (reason.length < 5) {
+      return res
+        .status(400)
+        .send({ message: "A moderation reason is required" });
+    }
+    const db = getDB();
+    const review = await db
+      .collection("reviews")
+      .findOne({ _id: new ObjectId(req.params.id) });
+    if (!review) {
+      return res.status(404).send({ message: "Review not found" });
+    }
+    if (review.status === "removed") {
+      return res.status(400).send({ message: "Review is already removed" });
+    }
+    await db.collection("reviews").updateOne(
+      { _id: review._id },
+      {
+        $set: {
+          status: "removed",
+          moderationReason: reason,
+          removedAt: new Date(),
+          updatedAt: new Date(),
+        },
+      },
+    );
+    await recomputeProductRating(review.productId);
+    res.send({ message: "Review removed" });
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to remove review" });
   }
 });
 
