@@ -420,13 +420,13 @@ router.post("/users/:id/block", async (req, res) => {
   }
 });
 
-// GET /api/admin/orders?search=&status=
+// GET /api/admin/orders?search=&status=&page=&limit=
 // Order list with search (buyer name/email, order id) and
 // status filter. Admins can VIEW orders only — an order becomes
 // paid solely through verified Stripe payment, never by hand.
 router.get("/orders", async (req, res) => {
   try {
-    const { search = "", status = "" } = req.query;
+    const { search = "", status = "", page = 1, limit = 10 } = req.query;
     const query = {};
     if (["pending", "paid", "failed", "cancelled"].includes(status)) {
       query.status = status;
@@ -438,13 +438,26 @@ router.get("/orders", async (req, res) => {
         query.$or.push({ _id: new ObjectId(search.trim()) });
       }
     }
-    const orders = await getDB()
-      .collection("orders")
+    // Backend pagination (challenge requirement: pagination
+    // on at least 2 pages — Explore is the first, this is
+    // the second). Same response shape as /api/products.
+    const pageNumber = Math.max(1, Number(page) || 1);
+    const pageSize = Math.min(50, Math.max(1, Number(limit) || 10));
+    const collection = getDB().collection("orders");
+    const total = await collection.countDocuments(query);
+    const orders = await collection
       .find(query, { projection: { "items.fileKey": 0 } })
       .sort({ createdAt: -1 })
-      .limit(100)
+      .skip((pageNumber - 1) * pageSize)
+      .limit(pageSize)
       .toArray();
-    res.send(orders);
+    res.send({
+      orders,
+      total,
+      page: pageNumber,
+      totalPages: Math.ceil(total / pageSize),
+      pageSize,
+    });
   } catch (error) {
     console.error(error);
     res.status(500).send({ message: "Failed to load orders" });
@@ -457,7 +470,7 @@ router.get("/orders", async (req, res) => {
 // and sent — no card data ever touches our database.
 router.get("/payments", async (req, res) => {
   try {
-    const { search = "", status = "" } = req.query;
+    const { search = "", status = "", page = 1, limit = 10 } = req.query;
     const query = {};
     if (["paid", "failed", "refunded"].includes(status)) query.status = status;
     if (search.trim()) {
@@ -487,7 +500,7 @@ router.get("/payments", async (req, res) => {
 // GET /api/admin/reviews — all reviews, search + status filter
 router.get("/reviews", async (req, res) => {
   try {
-    const { search = "", status = "" } = req.query;
+    const { search = "", status = "", page = 1, limit = 10 } = req.query;
     const query = {};
     if (["active", "removed"].includes(status)) query.status = status;
     if (search.trim()) {
