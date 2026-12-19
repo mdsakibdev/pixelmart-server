@@ -40,6 +40,15 @@ app.get("/api/health", (req, res) => {
   });
 });
 
+app.use(async (req, res, next) => {
+  try {
+    await connectDB();
+    next();
+  } catch (error) {
+    res.status(500).json({ message: "Database connection failed" });
+  }
+});
+
 app.use("/api/categories", categoriesRoute);
 app.use("/api/products", productsRoute);
 app.use("/api/creators", creatorsRoute);
