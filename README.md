@@ -4,10 +4,10 @@
 Express backend for PixelMart, a multi-vendor digital product marketplace. It serves the product catalogue, verifies authentication and roles, processes Stripe payments, and powers the AI recommendation and chat assistant — all secrets stay on the server, never in the browser.
 
 ## Live URL
-<!-- Deploy-er por ekhane server live link bosao -->
-Live Server: _to be added after deployment_
 
-Client Repository: _to be added after GitHub push_
+Live Server: https://pixelmart-server-sigma.vercel.app
+
+Client Repository: https://github.com/mdsakibdev/pixelmart-client
 
 ## Key Features
 - **Modular Express API** — products, categories, orders, payments, reviews, seller, admin and AI routes
