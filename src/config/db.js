@@ -6,7 +6,7 @@ import { MongoClient } from "mongodb";
 // connections on Atlas, so every route reuses this one.
 const client = new MongoClient(process.env.MONGODB_URI, {
   maxPoolSize: 10,
-  maxIdleTimeMS: 60000,
+  serverSelectionTimeoutMS: 10000,
 });
 
 let db;
