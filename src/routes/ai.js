@@ -182,7 +182,7 @@ PixelMart facts (the ONLY facts you may state about PixelMart):
   admin review.
 - Explore page supports search, category/price/rating/file-type
   filters, sorting and pagination.
-- Support email: support@pixelmart.com (also on the Contact page).
+- Support email: abdurrazzaqsakib@gmail.com, phone +880 1876-271346 (also on the Contact page).
 Do NOT invent refunds policy, payout schedule, discounts, coupon
 codes, phone numbers, office address or any policy not listed above.
 If asked about something not listed, say you are not sure and point
