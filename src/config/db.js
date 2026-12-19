@@ -35,7 +35,7 @@ async function createIndexes(database) {
       // Login lookup + admin user list by role
       // (non-unique on purpose: Better Auth manages its own
       // user records, we never fight it over constraints)
-      database.collection("user").createIndex({ email: 1 }),
+      // user email index is owned by Better Auth (unique) - do not create here
       database.collection("user").createIndex({ role: 1 }),
       // Admin payment list
       database.collection("payments").createIndex({ buyerId: 1, createdAt: -1 }),
