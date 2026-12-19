@@ -57,8 +57,13 @@ export async function connectDB() {
 }
 
 export function getDB() {
+  // On Vercel each request may hit a fresh serverless
+  // instance where connectDB() has not finished yet.
+  // The MongoDB driver connects automatically on the
+  // first query, so hand back the database handle
+  // directly instead of throwing.
   if (!db) {
-    throw new Error("Database not connected yet. Call connectDB() first.");
+    db = client.db("pixelmart");
   }
   return db;
 }
