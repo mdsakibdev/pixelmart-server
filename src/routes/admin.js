@@ -350,6 +350,12 @@ router.post("/users/:id/role", async (req, res) => {
       return res.status(400).send({ message: "Role must be buyer, seller or admin" });
     }
 
+    // An admin must never change their own role - that could
+    // lock the only admin out of the dashboard by accident.
+    if (req.params.id === req.user.id) {
+      return res.status(400).send({ message: "You cannot change your own role" });
+    }
+
     const db = getDB();
     const target = await db
       .collection("user")
