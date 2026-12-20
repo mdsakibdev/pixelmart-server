@@ -5,7 +5,7 @@ Express backend for PixelMart, a multi-vendor digital product marketplace. It se
 
 ## Live URL
 
-Live Server: https://pixelmart-server-sigma.vercel.app
+Live Server: https://pixelmart-server-kiou.onrender.com
 
 Client Repository: https://github.com/mdsakibdev/pixelmart-client
 
