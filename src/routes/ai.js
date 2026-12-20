@@ -351,9 +351,16 @@ Rules:
         .filter((id) => byId.has(String(id)))
         .slice(0, 3)
         .map((id) => byId.get(String(id)));
+      // Salam guard: user salam না দিলে reply থেকে ওয়ালাইকুম আসসালাম কেটে দাও
+      let replyText = parsed.reply.trim();
+      const userGaveSalam = /আসসালামু|assalamu|salam/i.test(lastUserText);
+      if (!userGaveSalam) {
+        replyText = replyText.replace(/^ওয়ালাইকুম আসসালাম[।!,-]?\s*/, "");
+        if (replyText) replyText = replyText[0].toUpperCase() + replyText.slice(1);
+      }
       return res.send({
         source: "ai",
-        reply: parsed.reply.trim(),
+        reply: replyText,
         products: chosen,
       });
     }
